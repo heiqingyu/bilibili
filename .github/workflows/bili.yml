@@ -1,0 +1,120 @@
+name: B站每日任务
+
+# 触发方式：
+#   1) Cloudflare Worker 准点 workflow_dispatch（主力，UTC 12:00 = 北京 20:00）
+#   2) 原生 schedule 兜底（同一时间，可能延迟/丢弃；撞车时下面的 guard 会跳过重复执行）
+#   3) 手动 Run workflow
+on:
+  schedule:
+    - cron: '0 12 * * *'   # UTC 12:00 = 北京 20:00
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bili-daily
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      # 同一天已成功跑过就直接跳过（原生 schedule 与 Cloudflare 同时触发时防重复跑/重复推）
+      - name: 检查今日是否已成功
+        id: guard
+        run: |
+          TODAY=$(TZ=Asia/Shanghai date +%F)
+          DONE=$(python3 - <<'PY'
+          import json, os
+          p = '.bili_notify_state.json'
+          try:
+              d = json.load(open(p, encoding='utf-8'))
+              print((d.get('_meta') or {}).get('last_success_date', ''))
+          except Exception:
+              print('')
+          PY
+          )
+          echo "today=$TODAY last_success=$DONE"
+          if [ "$DONE" = "$TODAY" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 下载并运行 BiliBiliToolPro
+        id: run
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          Ray_BiliBiliCookies__1: ${{ secrets.BILI_COOKIE }}
+          Ray_RunTasks: Daily
+          Ray_Security__RandomSleepMaxMin: "0"
+          Ray_Security__IntervalSecondsBetweenRequestApi: "10"
+          # 关掉内置钉钉日志推送（由下面 bili_notify.py 发精简版）
+          Ray_Serilog__WriteTo__5__Args__restrictedToMinimumLevel: Error
+          TZ: Asia/Shanghai
+        run: |
+          set -euo pipefail
+          VERSION="4.2.3"
+          URL="https://github.com/RayWangQvQ/BiliBiliToolPro/releases/download/${VERSION}/bilibili-tool-pro-v${VERSION}-linux-x64.zip"
+          WORK="$RUNNER_TEMP/bili-tool"
+          mkdir -p "$WORK"
+          curl -fL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/bili-tool.zip" "$URL"
+          unzip -q -o "$RUNNER_TEMP/bili-tool.zip" -d "$WORK"
+          BIN=$(find "$WORK" -type f -name 'Ray.BiliBiliTool.Console' | head -n 1)
+          if [ -z "$BIN" ]; then
+            echo "未找到 Ray.BiliBiliTool.Console，压缩包内容："
+            find "$WORK" -maxdepth 2
+            exit 1
+          fi
+          chmod +x "$BIN"
+          echo "可执行文件: $BIN"
+          cd "$(dirname "$BIN")"
+          set +e
+          timeout 900 "./$(basename "$BIN")" --runTasks=Daily > "$GITHUB_WORKSPACE/bili.log" 2>&1
+          code=$?
+          set -e
+          echo "BiliBiliTool 退出码: $code"
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          # 不在此处失败：让通知和状态提交步骤照常跑，最后由「标记任务结果」决定红/绿
+          exit 0
+
+      - name: 发送钉钉精简通知
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          DD_BOT_TOKEN: ${{ secrets.DD_BOT_TOKEN }}
+          DD_BOT_SECRET: ${{ secrets.DD_BOT_SECRET }}
+        run: |
+          CODE="${{ steps.run.outputs.exit_code }}"
+          if [ -z "$CODE" ]; then CODE=1; fi
+          touch bili.log
+          python3 bili_notify.py "每日任务" "$GITHUB_WORKSPACE/bili.log" "$CODE"
+
+      - name: 提交状态文件（经验/B币跨天对比 + 每日成功标记）
+        if: steps.guard.outputs.skip != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f .bili_notify_state.json ]; then
+            git add .bili_notify_state.json
+            if ! git diff --cached --quiet; then
+              git commit -m "chore: update bili notify state [skip ci]"
+              git pull --rebase origin main
+              git push origin HEAD:main
+            fi
+          fi
+
+      - name: 标记任务结果
+        if: steps.guard.outputs.skip != 'true'
+        run: |
+          CODE="${{ steps.run.outputs.exit_code }}"
+          if [ "$CODE" != "0" ]; then
+            echo "BiliBiliTool 运行失败（退出码: ${CODE:-空}）"
+            exit 1
+          fi
