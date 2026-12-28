@@ -12,8 +12,8 @@ B站每日任务跑在 GitHub Actions 上，不依赖家里电脑开机。与青
 
 ## 定时
 
-- **主力**：Cloudflare Worker `mcloud-cron-trigger` 的 cron `0 12 * * *`（UTC 12:00 = 北京 20:00）调用本仓库 `bili.yml` 的 `workflow_dispatch`。
-- **兜底**：workflow 原生 schedule 同为 `0 12 * * *`（GitHub 原生定时有延迟/丢弃）。
+- **主力**：Cloudflare Worker `mcloud-cron-trigger` 的 cron `30 22 * * *`（UTC 22:30 = 北京 06:30）调用本仓库 `bili.yml` 的 `workflow_dispatch`，与贴吧、移动云盘共用同一条 cron。
+- **兜底**：workflow 原生 schedule 同为 `30 22 * * *`（GitHub 原生定时有延迟/丢弃）。
 - 两边撞车时，第二个开始的任务会看到 `.bili_notify_state.json` 里 `_meta.last_success_date` 已是今天，直接跳过，不会重复跑、不会重复推送。
 
 ## 需要配置的 Secrets（Settings → Secrets and variables → Actions）

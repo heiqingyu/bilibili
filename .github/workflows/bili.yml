@@ -1,12 +1,12 @@
 name: B站每日任务
 
 # 触发方式：
-#   1) Cloudflare Worker 准点 workflow_dispatch（主力，UTC 12:00 = 北京 20:00）
+#   1) Cloudflare Worker 准点 workflow_dispatch（主力，UTC 22:30 = 北京 06:30，与贴吧/移动云盘共用同一条 cron）
 #   2) 原生 schedule 兜底（同一时间，可能延迟/丢弃；撞车时下面的 guard 会跳过重复执行）
 #   3) 手动 Run workflow
 on:
   schedule:
-    - cron: '0 12 * * *'   # UTC 12:00 = 北京 20:00
+    - cron: '30 22 * * *'   # UTC 22:30 = 北京 06:30
   workflow_dispatch:
 
 permissions:
