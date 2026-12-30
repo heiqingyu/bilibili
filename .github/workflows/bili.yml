@@ -54,6 +54,8 @@ jobs:
         env:
           Ray_BiliBiliCookies__1: ${{ secrets.BILI_COOKIE }}
           Ray_RunTasks: Daily
+          # 不投币：默认每日投 5 枚硬币，改成 0 后跳过投币任务（登录/观看/分享照常）
+          Ray_DailyTaskConfig__NumberOfCoins: "0"
           Ray_Security__RandomSleepMaxMin: "0"
           Ray_Security__IntervalSecondsBetweenRequestApi: "10"
           # 关掉内置钉钉日志推送（由下面 bili_notify.py 发精简版）
